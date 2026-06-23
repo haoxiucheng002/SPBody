@@ -1,0 +1,66 @@
+# 构建阶段
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+
+# 安装 OpenSSL
+#RUN apt-get update && apt-get install -y libssl-dev
+
+WORKDIR /src
+
+# 复制并恢复
+COPY ["SPBody.csproj", "."]
+RUN dotnet restore "./SPBody.csproj" \
+    -s https://api.nuget.org/v3/index.json \
+    --runtime linux-arm64
+
+# 复制代码并直接发布（跳过单独的 build 阶段）
+COPY . .
+RUN dotnet publish "./SPBody.csproj" \
+    -c Release \
+    -o /app/publish \
+    --runtime linux-arm64 \
+    --self-contained true \
+    -p:PublishSingleFile=true \
+    -p:EnableUnsafeBinaryFormatterSerialization=false \
+    -p:InvariantGlobalization=true
+
+# 最终镜像
+#FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
+# 最终镜像 更小
+FROM mcr.microsoft.com/dotnet/runtime-deps:8.0 AS final
+
+# 在 base 阶段，切换到 root 用户执行（如果你之前切换了用户，请临时加上 USER root）
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    libfreetype6 \
+    libfontconfig1 \
+    fontconfig && \
+    rm -rf /var/lib/apt/lists/*
+	
+	
+# 设置环境变量优化大文件处理
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true \
+    DOTNET_GC_HEAP_COUNT=4 \
+    DOTNET_GC_CONCURRENT=true \
+    DOTNET_GC_SERVER=true \
+    # 大文件读写优化
+    COMPlus_ThreadPool_ForceMinWorkerThreads=8 \
+    COMPlus_ThreadPool_ForceMaxWorkerThreads=50
+
+# 你的 UID（替换成你的实际 UID）
+ARG USER_ID=1002
+ARG GROUP_ID=1002
+ARG USER_NAME=ebus
+
+
+RUN groupadd -g ${GROUP_ID} ${USER_NAME} && \
+    useradd -u ${USER_ID} -g ${USER_NAME} -m -s /bin/bash ${USER_NAME} && \
+    # 验证用户是否创建成功
+    echo "创建的用户:" && cat /etc/passwd | grep ${USER_NAME}
+
+WORKDIR /app
+#COPY --from=build /app/publish .
+COPY --from=build --chown=${USER_NAME}:${USER_NAME} /app/publish .
+
+# 切换到普通用户
+USER ${USER_NAME}
+ENTRYPOINT ["./SPBody"]

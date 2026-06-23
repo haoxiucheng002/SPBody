@@ -1,0 +1,56 @@
+重新构建镜像（Windows 端执行）
+
+cd D:\tools3\SPBody\SPBody
+# 清空缓存，避免旧配置干扰
+docker builder prune -f
+
+#麒麟
+docker build --platform linux/arm64 -t spbody:ky10-final .
+docker save -o spbody-ky10-final.tar spbody:ky10-final
+
+#欧拉
+docker build --platform linux/amd64 -t spbody:openEuler-x64 .
+docker save -o spbody-openEuler-x64.tar spbody:openEuler-x64
+
+#CentOS7
+docker build --platform linux/amd64 -t spbody:centos7 .
+docker save -o spbody-centos7-x64.tar spbody:centos7
+
+#CentOS10
+docker build --platform linux/amd64 -t spbody:centos10 .
+docker save -o spbody-centos10-x64.tar spbody:centos10
+
+
+
+# 清理旧容器/镜像
+docker stop spbody && docker rm spbody
+docker rmi spbody:ky10-final
+docker rmi spbody:openEuler-x64
+
+# 加载新镜像
+docker load -i spbody-ky10-final.tar
+docker load -i spbody-openEuler-x64.tar
+
+# 启动容器（麒麟）
+docker run -d -p 8080:8080 --name spbody --privileged spbody:ky10-final
+# 启动容器（欧拉）
+docker run -d -p 8080:8080 --name spbody --privileged spbody:openEuler-x64
+
+
+# 查看启动日志，确认无 CoreCLR 报错
+docker logs spbody
+
+=======解决无法建立连接问题=======
+# 1. 将你的CA证书文件（如ca.crt）复制到系统证书目录
+cp your-ca.crt /etc/pki/ca-trust/source/anchors/
+
+# 2. 更新系统证书信任库
+update-ca-trust
+
+# 3. 验证证书是否被信任
+openssl verify -CAfile /etc/pki/tls/cert.pem your-ca.crt
+
+====普通用户执行docker无权限====
+# 1.将当前用户添加到docker组
+sudo usermod -aG docker ebus
+退出终端重新连接

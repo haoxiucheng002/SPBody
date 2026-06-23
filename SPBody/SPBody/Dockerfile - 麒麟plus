@@ -1,0 +1,39 @@
+# 基础运行时（微软 .NET 8 ARM64，添加 KY10 兼容配置）
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS base
+# 添加麒麟 KY10 兼容环境变量（修复 LD_LIBRARY_PATH 未定义警告）
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true \
+    COMPlus_EnableDiagnostics=0 \
+    COMPlus_GCHeapHardLimit=0 \
+    LD_LIBRARY_PATH=/usr/lib64
+# 切换到 root 用户（解决权限问题）
+USER root
+WORKDIR /app
+EXPOSE 8080
+EXPOSE 8081
+
+# 构建阶段（微软 .NET 8 SDK ARM64）
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+ARG BUILD_CONFIGURATION=Release
+WORKDIR /src
+# 复制项目文件
+COPY ["SPBody.csproj", "./"]
+RUN dotnet restore "./SPBody.csproj"
+# 复制所有代码
+COPY . .
+WORKDIR "/src"
+RUN dotnet build "./SPBody.csproj" -c $BUILD_CONFIGURATION -o /app/build
+
+# 发布阶段（删除 UseAppHost=false，解决参数冲突）
+FROM build AS publish
+ARG BUILD_CONFIGURATION=Release
+# 关键修正：SelfContained=true 时必须启用 AppHost，删除 UseAppHost=false
+RUN dotnet publish "./SPBody.csproj" -c $BUILD_CONFIGURATION -o /app/publish \
+    /p:RuntimeIdentifier=linux-arm64 \
+    /p:SelfContained=true
+
+# 最终镜像
+FROM base AS final
+WORKDIR /app
+COPY --from=publish /app/publish .
+# 启动应用（直接执行生成的 AppHost 可执行文件，适配 ARM64）
+ENTRYPOINT ["./SPBody"]

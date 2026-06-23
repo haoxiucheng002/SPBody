@@ -1,0 +1,57 @@
+# 基础运行时（微软 .NET 8 X64，适配欧拉系统）
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS base
+
+# 安装 OpenSSL（欧拉用 yum）
+#RUN apt-get update && apt-get install -y libssl3 && rm -rf /var/lib/apt/lists/*
+
+# 欧拉 X64 兼容环境变量（解决本地化/库依赖问题）
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true \
+    COMPlus_EnableDiagnostics=0 \
+    LD_LIBRARY_PATH=/usr/lib64:/lib64
+USER root
+WORKDIR /app
+EXPOSE 8080
+
+# 构建阶段（微软 .NET 8 SDK X64）
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+ARG BUILD_CONFIGURATION=Release
+WORKDIR /src
+# 复制项目文件（适配当前目录结构）
+COPY ["SPBody.csproj", "./"]
+RUN dotnet restore "./SPBody.csproj"
+# 复制所有代码
+COPY . .
+WORKDIR "/src"
+RUN dotnet build "./SPBody.csproj" -c $BUILD_CONFIGURATION -o /app/build
+
+# 发布阶段（指定 X64 架构，自包含发布）
+FROM build AS publish
+ARG BUILD_CONFIGURATION=Release
+# 关键：RuntimeIdentifier 设为 linux-x64（适配欧拉 X64）
+RUN dotnet publish "./SPBody.csproj" -c $BUILD_CONFIGURATION -o /app/publish \
+    /p:RuntimeIdentifier=linux-x64 \
+    /p:SelfContained=true
+
+# 最终镜像
+FROM base AS final
+
+# 你的 UID（替换成你的实际 UID）
+ARG USER_ID=1000
+ARG GROUP_ID=1000
+ARG USER_NAME=ebus
+
+
+RUN groupadd -g ${GROUP_ID} ${USER_NAME} && \
+    useradd -u ${USER_ID} -g ${USER_NAME} -m -s /bin/bash ${USER_NAME} && \
+    # 验证用户是否创建成功
+    echo "创建的用户:" && cat /etc/passwd | grep ${USER_NAME}
+
+WORKDIR /app
+#COPY --from=publish /app/publish .
+COPY --from=publish --chown=${USER_NAME}:${USER_NAME} /app/publish .
+
+# 切换到普通用户
+USER ${USER_NAME}
+
+# 启动 X64 可执行文件
+ENTRYPOINT ["./SPBody"]
